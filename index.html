@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Мой плеер</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="claude:search" content="Музыкальный плеер для собственных аудиофайлов: добавьте треки с устройства, слушайте по порядку или вперемешку, повторяйте и удаляйте их. Music player for local files.">
+<style>
+:root{--bg:#0f0d14;--card:#1c1924;--fg:#f6f3fa;--mut:#a29cb0;--ac:#ff8a5b;color-scheme:dark}
+body{margin:0;background:linear-gradient(#3a2457,var(--bg) 320px) no-repeat var(--bg);color:var(--fg);font:16px/1.4 system-ui,sans-serif;min-height:100vh}
+main{max-width:520px;margin:auto;padding:28px 16px 250px}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;min-width:44px;min-height:44px}
+h1{font-size:30px;margin:0 0 16px}
+.add{display:inline-block;background:var(--ac);color:#1a0d06;font-weight:700;padding:11px 20px;border-radius:14px;cursor:pointer}
+h2{font-size:20px}.f,#find{box-sizing:border-box;width:100%;font:inherit;color:var(--fg);background:#ffffff14;border:0;border-radius:12px;padding:12px;margin-top:8px}
+ul{list-style:none;padding:0}li{display:flex;align-items:center;border-radius:12px}li.on{background:var(--card)}
+li .t{flex:1;display:flex;align-items:center;gap:12px;text-align:left;padding:6px;min-width:0;overflow-wrap:anywhere}
+li.on .t{color:var(--ac);font-weight:600}
+.cover{flex:none;width:52px;height:52px;border-radius:14px;display:grid;place-items:center;font-size:22px;font-weight:700;color:#fff}
+.mut{color:var(--mut);font-size:13px}
+footer{position:fixed;bottom:8px;left:8px;right:8px;max-width:520px;margin:auto;background:var(--card);border-radius:22px;padding:12px 16px;box-shadow:0 8px 30px #000a}
+.now{display:flex;gap:12px;align-items:center;min-width:0}#name{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.row{display:flex;justify-content:space-between;align-items:center}
+input[type=range]{width:100%;accent-color:var(--ac)}
+#play{background:var(--fg);color:var(--bg);border-radius:18px;width:64px;height:52px;font-size:22px}
+[aria-pressed=true]{color:var(--ac)}
+</style></head><body>
+<main><h1>Мой плеер</h1>
+<label class="add">＋ Добавить музыку<input id="file" type="file" accept="audio/*,.mp3,.m4a,.wav,.ogg,.flac" multiple hidden></label>
+<p class="mut" id="msg">Выберите аудиофайлы с устройства. Они остаются в этом браузере и никуда не загружаются.</p>
+<h2>Поиск в Jamendo</h2>
+<form id="web"><input class="f" id="q" type="search" placeholder="Исполнитель, название или жанр" aria-label="Поиск в Jamendo"><button class="add">Найти</button></form>
+<details><summary class="mut">Ключ Jamendo (Client ID)</summary><input class="f" id="key" aria-label="Client ID" placeholder="Вставьте Client ID"></details>
+<ul id="found"></ul>
+<h2>Моя музыка</h2><input id="find" type="search" placeholder="Поиск по трекам" aria-label="Поиск по трекам"><ul id="list"></ul></main>
+<footer><div>
+<div class="now"><span class="cover" id="art">♪</span><div id="name">Ничего не играет</div></div>
+<input type="range" id="seek" value="0" max="100" aria-label="Перемотка">
+<div class="row mut"><span id="cur">0:00</span><span id="dur">0:00</span></div>
+<div class="row">
+<button id="shuf" aria-pressed="false" aria-label="Вперемешку">🔀︎</button>
+<button id="prev" aria-label="Предыдущий">⏮︎</button>
+<button id="play" aria-label="Играть или пауза">▶︎</button>
+<button id="next" aria-label="Следующий">⏭︎</button>
+<button id="rep" aria-pressed="false" aria-label="Повторять трек">🔁︎</button>
+</div></div></footer>
+<audio id="a"></audio>
+<script>
+const $=id=>document.getElementById(id),a=$('a');
+let tracks=[],cur=-1,db=null,url=null,shuf=false,rep=false;
+const paint=(el,n)=>{let h=0;for(const c of n)h=(h*31+c.charCodeAt(0))%360;el.style.background=`linear-gradient(135deg,hsl(${h} 65% 55%),hsl(${(h+60)%360} 60% 32%))`;el.textContent=[...n][0]?.toUpperCase()||'♪'};
+const fmt=s=>isFinite(s)?Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0'):'0:00';
+const store=m=>db.transaction('t',m).objectStore('t');
+function render(){
+  $('list').replaceChildren(...tracks.map((t,i)=>{
+    const li=document.createElement('li');if(i===cur)li.className='on';
+    const b=document.createElement('button');b.className='t';const c=document.createElement('span');c.className='cover';paint(c,t.name);const n=document.createElement('span');n.textContent=t.name;b.append(c,n);li.hidden=!t.name.toLowerCase().includes($('find').value.toLowerCase());b.onclick=()=>load(i);
+    const x=document.createElement('button');x.textContent='✕';x.setAttribute('aria-label','Удалить '+t.name);x.onclick=()=>remove(i);
+    li.append(b,x);return li}));
+}
+function start(){a.play().catch(()=>$('msg').textContent='Нажмите ▶︎ ещё раз. Если не играет, формат файла не поддерживается.')}
+function load(i){
+  cur=i;if(url)URL.revokeObjectURL(url);
+  url=tracks[i].blob?URL.createObjectURL(tracks[i].blob):null;a.src=url||tracks[i].src;$('name').textContent=tracks[i].name;paint($('art'),tracks[i].name);
+  if('mediaSession'in navigator)navigator.mediaSession.metadata=new MediaMetadata({title:tracks[i].name});
+  render();start();
+}
+function step(d){
+  if(!tracks.length)return;
+  let i=(cur+d+tracks.length)%tracks.length;
+  if(shuf&&tracks.length>1)do i=Math.floor(Math.random()*tracks.length);while(i===cur);
+  load(i);
+}
+function remove(i){
+  const t=tracks.splice(i,1)[0];
+  if(db&&t.id!=null)try{store('readwrite').delete(t.id)}catch(e){}
+  if(i===cur){cur=-1;a.pause();a.removeAttribute('src');a.load();$('name').textContent='Ничего не играет';$('art').textContent='♪';$('art').style.background='';$('cur').textContent=$('dur').textContent='0:00';$('seek').value=0}
+  else if(i<cur)cur--;
+  render();
+}
+const unsaved=()=>$('msg').textContent='Треки играют, но не сохранятся после закрытия страницы.';
+$('file').onchange=e=>{
+  for(const f of e.target.files){
+    const t={name:f.name.replace(/\.[^.]+$/,''),blob:f};tracks.push(t);
+    if(!db){unsaved();continue}
+    try{const tx=db.transaction('t','readwrite'),r=tx.objectStore('t').add({name:t.name,blob:f});r.onsuccess=()=>t.id=r.result;tx.onabort=unsaved}catch(err){unsaved()}
+  }
+  e.target.value='';render();
+};
+$('find').oninput=render;
+try{$('key').value=localStorage.getItem('jamendo')||''}catch(e){}
+$('key').onchange=()=>{try{localStorage.setItem('jamendo',$('key').value.trim())}catch(e){}};
+function addOnline(o){
+  let i=tracks.findIndex(t=>t.src===o.src);
+  if(i<0){const t={...o};i=tracks.push(t)-1;
+    if(db)try{const r=store('readwrite').add({...o});r.onsuccess=()=>t.id=r.result}catch(e){unsaved()}}
+  load(i);
+}
+$('web').onsubmit=async e=>{
+  e.preventDefault();
+  const key=$('key').value.trim(),q=$('q').value.trim();
+  if(!key){$('msg').textContent='Сначала вставьте ключ Jamendo.';return}
+  if(!q)return;
+  $('msg').textContent='Ищу…';
+  try{
+    const r=await(await fetch('https://api.jamendo.com/v3.0/tracks/?format=json&limit=20&client_id='+encodeURIComponent(key)+'&search='+encodeURIComponent(q))).json();
+    if(r.headers.status!=='success')throw new Error(r.headers.error_message);
+    $('msg').textContent=r.results.length?'Нажмите на трек: он заиграет и добавится в «Мою музыку».':'Ничего не найдено. Попробуйте запрос на английском.';
+    $('found').replaceChildren(...r.results.map(x=>{
+      const o={name:x.artist_name+' — '+x.name,src:x.audio},li=document.createElement('li'),b=document.createElement('button'),c=document.createElement('span'),n=document.createElement('span');
+      b.className='t';c.className='cover';paint(c,o.name);n.textContent=o.name;b.append(c,n);b.onclick=()=>addOnline(o);li.append(b);return li}));
+  }catch(err){$('msg').textContent='Не удалось выполнить поиск: '+err.message}
+};
+$('play').onclick=()=>{if(cur<0){if(tracks.length)load(0)}else a.paused?start():a.pause()};
+$('next').onclick=()=>step(1);$('prev').onclick=()=>step(-1);
+$('shuf').onclick=e=>{shuf=!shuf;e.currentTarget.setAttribute('aria-pressed',shuf)};
+$('rep').onclick=e=>{rep=!rep;a.loop=rep;e.currentTarget.setAttribute('aria-pressed',rep)};
+a.onplay=()=>$('play').textContent='⏸︎';a.onpause=()=>$('play').textContent='▶︎';
+a.onended=()=>step(1);
+a.ontimeupdate=()=>{$('cur').textContent=fmt(a.currentTime);$('dur').textContent=fmt(a.duration);$('seek').value=a.duration?a.currentTime/a.duration*100:0};
+$('seek').oninput=e=>{if(a.duration)a.currentTime=e.target.value/100*a.duration};
+if('mediaSession'in navigator)for(const[k,f]of[['previoustrack',()=>step(-1)],['nexttrack',()=>step(1)],['play',start],['pause',()=>a.pause()]])try{navigator.mediaSession.setActionHandler(k,f)}catch(e){}
+try{
+  const r=indexedDB.open('player',1);
+  r.onupgradeneeded=()=>r.result.createObjectStore('t',{keyPath:'id',autoIncrement:true});
+  r.onsuccess=()=>{db=r.result;const q=store('readonly').getAll();q.onsuccess=()=>{tracks=q.result.concat(tracks);render()}};
+  r.onerror=unsaved;
+}catch(e){unsaved()}
+</script></body></html>
